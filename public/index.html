@@ -3833,6 +3833,7 @@ body.is-admin .nl-hidden-toggle.has-hidden{display:inline-block;}
         <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
           <h3 style="color:#1a2b4a;font-size:15px;font-weight:700;margin:0;">Survey results (admin)</h3>
           <button type="button" class="abar-btn" style="font-size:11px;padding:4px 12px;" onclick="svLoadResults()">↻ Refresh</button>
+          <button type="button" class="abar-btn" id="sv-pdf-btn" style="font-size:11px;padding:4px 12px;background:#1a2b4a;" onclick="svDownloadPdf()">⬇ Download PDF report</button>
           <button type="button" class="abar-btn" style="font-size:11px;padding:4px 12px;" onclick="svRenameYears()">✏ Rename survey years</button>
           <button type="button" class="abar-btn" style="font-size:11px;padding:4px 12px;background:#c0392b;" onclick="svClearResults()">🗑 Clear results</button>
           <span id="sv-admin-count" style="font-size:12px;color:#555;"></span>
@@ -7013,10 +7014,187 @@ function svLoadResults() {
         } else html += '<div class="sv-res-bar" style="color:#888;">No answers yet.</div>';
       }
     });
-    html += '<div style="margin-top:16px;"><button type="button" class="hb-submit-btn" onclick="svDownloadCsv()">⬇ Download results (spreadsheet)</button></div>';
+    html += '<div style="margin-top:16px;display:flex;gap:10px;flex-wrap:wrap;"><button type="button" class="hb-submit-btn" onclick="svDownloadPdf()">⬇ Download PDF report (graphs + comments)</button>' +
+            '<button type="button" class="hb-submit-btn" onclick="svDownloadCsv()">⬇ Download results (spreadsheet)</button></div>';
     out.innerHTML = html;
   })
   .catch(function() { out.innerHTML = '<span style="font-size:13px;color:#c0392b;">Could not load results.</span>'; });
+}
+
+// ---- PDF report: every question graphed, plus all written comments ----
+// Built as plain HTML (block/flex, no CSS grid) and turned into an A4 PDF by
+// html2pdf, which keeps macrons (e.g. Te Reo Māori) correct.
+var SV_PDF_COLS = ['#c0392b', '#ec9a4f', '#c9ced6', '#6cbf94', '#23804f'];
+function svPdfStacked(counts, opts) {
+  var n = counts.reduce(function(a, b) { return a + b; }, 0);
+  if (!n) return '<div class="svp-none">No answers.</div>';
+  var bar = '<div class="svp-stack">' + counts.map(function(c, i) {
+    if (!c) return '';
+    var pct = c / n * 100;
+    return '<div style="width:' + pct.toFixed(2) + '%;background:' + SV_PDF_COLS[i] + ';">' + (pct >= 8 ? Math.round(pct) + '%' : '') + '</div>';
+  }).join('') + '</div>';
+  var avg = counts.reduce(function(a, c, i) { return a + c * (i + 1); }, 0) / n;
+  var pos = (counts[3] + counts[4]) / n * 100, neg = (counts[0] + counts[1]) / n * 100;
+  var nums = '<div class="svp-nums">' + opts.map(function(o, i) { return '<span><i style="background:' + SV_PDF_COLS[i] + '"></i>' + lunchEsc(o) + ' <b>' + counts[i] + '</b></span>'; }).join('') + '</div>' +
+    '<div class="svp-stat">' + n + ' answer' + (n === 1 ? '' : 's') + ' · <b>' + Math.round(pos) + '%</b> ' + lunchEsc(opts[3].toLowerCase()) + ' or ' + lunchEsc(opts[4].toLowerCase()) +
+    ' · ' + Math.round(neg) + '% ' + lunchEsc(opts[1].toLowerCase()) + ' or ' + lunchEsc(opts[0].toLowerCase()) + ' · average <b>' + avg.toFixed(1) + '</b> out of 5</div>';
+  return bar + nums;
+}
+function svPdfHtml(resp) {
+  var esc = lunchEsc;
+  var ts = resp.map(function(r) { return r.ts; }).filter(Boolean).sort();
+  var fmtD = function(t) { return new Date(t).toLocaleDateString('en-NZ', { day: 'numeric', month: 'long', year: 'numeric' }); };
+  var ans = function(r, k) { return (r.answers || {})[k]; };
+  var scaleCounts = function(key, opts) { return opts.map(function(o) { return resp.filter(function(r) { return ans(r, key) === o; }).length; }); };
+  var h = '<div class="svp">' +
+    '<style>' +
+    '.svp{font-family:Quicksand,Arial,sans-serif;color:#1a2b4a;width:100%;box-sizing:border-box;padding-right:8px;background:#fff;font-size:12px;line-height:1.4;}' +
+    '.svp h1{font-size:24px;margin:0 0 4px;font-weight:700;}.svp .svp-sub{color:#555;font-size:13px;margin-bottom:14px;}' +
+    '.svp h2{font-size:17px;margin:18px 0 4px;padding:6px 10px;background:#1a2b4a;color:#fff;border-radius:6px;font-weight:700;}' +
+    '.svp h3{font-size:13.5px;margin:10px 0 6px;font-weight:700;}' +
+    '.svp .svp-intro{background:#f3f4f6;border-radius:8px;padding:10px 12px;margin:14px 0 6px;color:#333;}' +
+    '.svp .svp-prompt{font-style:italic;color:#555;margin:4px 0 8px;}' +
+    '.svp .svp-item{padding:7px 0 9px;border-bottom:1px solid #eceef1;break-inside:avoid;page-break-inside:avoid;}' +
+    '.svp .svp-item-t{font-weight:700;margin-bottom:4px;font-size:12.5px;}' +
+    '.svp .svp-stack{display:flex;height:20px;border-radius:4px;overflow:hidden;background:#f3f4f6;}' +
+    '.svp .svp-stack div{color:#fff;font-size:10px;font-weight:700;text-align:center;line-height:20px;overflow:hidden;white-space:nowrap;}' +
+    '.svp .svp-nums{margin-top:4px;font-size:10.5px;color:#444;}.svp .svp-nums span{display:inline-block;margin-right:10px;}' +
+    '.svp .svp-nums i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:3px;vertical-align:-1px;}' +
+    '.svp .svp-stat{font-size:10.5px;color:#555;margin-top:2px;}' +
+    '.svp .svp-hbar{display:flex;align-items:center;margin:3px 0;font-size:11.5px;break-inside:avoid;page-break-inside:avoid;}' +
+    '.svp .svp-hbar .l{width:200px;flex:none;padding-right:8px;}.svp .svp-hbar .b{flex:1;background:#f3f4f6;height:16px;border-radius:3px;overflow:hidden;}' +
+    '.svp .svp-hbar .b div{height:16px;background:#e08a1e;}.svp .svp-hbar .v{width:96px;white-space:nowrap;flex:none;text-align:right;font-size:11px;color:#333;}' +
+    '.svp ol{margin:4px 0 0 20px;padding:0;}.svp li{margin:0 0 6px;break-inside:avoid;page-break-inside:avoid;white-space:pre-wrap;}' +
+    '.svp .svp-none{color:#888;font-style:italic;}.svp table{border-collapse:collapse;width:100%;font-size:11.5px;}' +
+    '.svp td,.svp th{border-bottom:1px solid #e5e7eb;padding:5px 6px;text-align:left;}.svp th{background:#f3f4f6;}' +
+    '.svp td.n{text-align:right;white-space:nowrap;}.svp .svp-block{break-inside:avoid;page-break-inside:avoid;}' +
+    '</style>';
+  h += '<h1>' + esc('Auroa School — Strategic Planning Survey ' + surveyYears) + '</h1>' +
+       '<div class="svp-sub">Survey results · <b>' + resp.length + '</b> response' + (resp.length === 1 ? '' : 's') +
+       (ts.length ? ' · received ' + esc(fmtD(ts[0])) + (fmtD(ts[0]) !== fmtD(ts[ts.length - 1]) ? ' to ' + esc(fmtD(ts[ts.length - 1])) : '') : '') +
+       ' · report made ' + esc(fmtD(Date.now())) + '</div>';
+  // At a glance: each rating section's overall positive % and average.
+  var glance = '';
+  SURVEY_DEF.forEach(function(q) {
+    if (q.type !== 'scale' && q.type !== 'single') return;
+    var keys = q.type === 'scale' ? q.items.map(function(x, i) { return q.id + '_' + i; }) : [q.id];
+    var tot = [0, 0, 0, 0, 0];
+    keys.forEach(function(k) { scaleCounts(k, q.opts).forEach(function(c, i) { tot[i] += c; }); });
+    var n = tot.reduce(function(a, b) { return a + b; }, 0);
+    var name = q.type === 'single' ? q.label : q.title + (/Looking Ahead/.test(q.title) ? ' (' + (q.id.indexOf('g1') === 0 ? 'Wellbeing' : 'Learning') + ')' : '');
+    glance += '<tr><td>' + esc(name) + '</td><td>' + esc(q.opts === SV_AGREE ? 'Agreement' : 'Importance') + '</td><td class="n">' +
+      (n ? Math.round((tot[3] + tot[4]) / n * 100) + '%' : '–') + '</td><td class="n">' +
+      (n ? (tot.reduce(function(a, c, i) { return a + c * (i + 1); }, 0) / n).toFixed(1) : '–') + '</td></tr>';
+  });
+  h += '<div class="svp-block"><h3>At a glance</h3><table><tr><th>Section</th><th>Rated for</th><th style="text-align:right">Agree / important</th><th style="text-align:right">Average (out of 5)</th></tr>' + glance + '</table></div>';
+  var goal = '';
+  SURVEY_DEF.forEach(function(q, qi) {
+    if (q.title && /^Goal \d/.test(q.title)) goal = q.title.split(' — ')[0];
+    if (q.title && /^(Section|Final)/.test(q.title)) goal = '';
+    if (q.type === 'intro') { if (qi > 0) h += '<div class="svp-intro"><b>' + esc(q.title) + '</b><br>' + esc(q.text) + '</div>'; return; }
+    if (q.title) h += '<h2>' + esc(q.title === 'Looking Ahead' && goal ? goal + ' — Looking Ahead' : q.title) + '</h2>';
+    if (q.type === 'scale') {
+      h += '<div class="svp-prompt">' + esc(q.prompt) + '</div>';
+      q.items.forEach(function(item, i) {
+        h += '<div class="svp-item"><div class="svp-item-t">' + esc(item) + '</div>' + svPdfStacked(scaleCounts(q.id + '_' + i, q.opts), q.opts) + '</div>';
+      });
+    } else if (q.type === 'single') {
+      h += '<div class="svp-item"><div class="svp-item-t">' + esc(q.label) + '</div>' + svPdfStacked(scaleCounts(q.id, q.opts), q.opts) + '</div>';
+    } else if (q.type === 'checks') {
+      var tally = {}, others = [], answered = 0;
+      q.options.forEach(function(o) { tally[o] = 0; });
+      resp.forEach(function(r) {
+        var v = ans(r, q.id); if (!Array.isArray(v) || !v.length) return;
+        answered++;
+        v.forEach(function(x) {
+          x = String(x);
+          if (x.indexOf('Other: ') === 0) { tally['Other'] = (tally['Other'] || 0) + 1; var t = x.slice(7).trim(); if (t && t !== '(unspecified)') others.push(t); }
+          else tally[x] = (tally[x] || 0) + 1;
+        });
+      });
+      var rows = Object.keys(tally).map(function(k) { return [k, tally[k]]; }).sort(function(a, b) { return b[1] - a[1]; });
+      var top = rows.length ? rows[0][1] : 0;
+      h += '<div class="svp-block"><h3>' + esc(q.label) + '</h3><div class="svp-stat" style="margin-bottom:6px;">' + answered + ' people answered — bars show how many chose each option.</div>' +
+        rows.map(function(r, i) {
+          return '<div class="svp-hbar"><div class="l">' + esc(r[0]) + '</div><div class="b"><div style="width:' + (top ? (r[1] / top * 100).toFixed(1) : 0) + '%;background:' + (i < 3 && r[1] ? '#1a2b4a' : '#e08a1e') + ';"></div></div>' +
+            '<div class="v"><b>' + r[1] + '</b>' + (answered ? ' (' + Math.round(r[1] / answered * 100) + '%)' : '') + '</div></div>';
+        }).join('') + '</div>';
+      if (others.length) h += '<h3>“Other” answers (' + others.length + ')</h3><ol>' + others.map(function(t) { return '<li>' + esc(t) + '</li>'; }).join('') + '</ol>';
+    } else if (q.type === 'text') {
+      var texts = resp.map(function(r) { return ans(r, q.id); }).filter(function(t) { return t && String(t).trim(); });
+      h += '<h3 style="margin-top:16px;">' + esc(q.label) + '</h3><div class="svp-stat" style="margin-bottom:4px;">' + texts.length + ' comment' + (texts.length === 1 ? '' : 's') + '</div>';
+      h += texts.length ? '<ol>' + texts.map(function(t) { return '<li>' + esc(String(t)) + '</li>'; }).join('') + '</ol>' : '<div class="svp-none">No comments.</div>';
+    }
+  });
+  return h + '</div>';
+}
+function svDownloadPdf() {
+  if (typeof html2pdf !== 'function') { alert('PDF library is still loading — try again in a moment.'); return; }
+  var btns = document.querySelectorAll('#sv-pdf-btn');
+  btns.forEach(function(b) { b.disabled = true; b.textContent = 'Building PDF…'; });
+  var done = function() { btns.forEach(function(b) { b.disabled = false; b.textContent = '⬇ Download PDF report'; }); };
+  fetch('/api/survey/results', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: window.__adminPw || '' }) })
+    .then(function(r) { return r.json(); })
+    .then(function(b) {
+      var resp = (b && b.responses) || [];
+      if (!resp.length) { done(); alert('There are no survey responses yet.'); return; }
+      var holder = document.createElement('div');
+      holder.innerHTML = svPdfHtml(resp);
+      var rep = holder.firstChild;
+      var d = new Date();
+      var fname = 'Parent Survey Report ' + String(d.getDate()).padStart(2, '0') + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + d.getFullYear() + '.pdf';
+      var SCALE = 2, M = { t: 12, l: 10, w: 190, h: 271 };
+      // html2pdf lays the report out in its own container: measure the safe
+      // page-break points THERE (the same copy it takes the picture of). A page
+      // may start at the top of any of these blocks, but never straight after
+      // a heading (headings stay with what follows them).
+      var cuts = [];
+      var worker = html2pdf().set({ margin: [M.t, M.l, 297 - M.t - M.h, 210 - M.l - M.w], html2canvas: { scale: SCALE, backgroundColor: '#ffffff' }, jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }, pagebreak: { mode: [] } }).from(rep).toContainer();
+      var canvasP = worker.get('container').then(function(cont) {
+        var r0 = cont.firstElementChild || cont, top0 = r0.getBoundingClientRect().top;
+        var stick = function(e) { var p = e.previousElementSibling; return !!p && (/^(H2|H3)$/.test(p.tagName) || p.classList.contains('svp-prompt') || p.classList.contains('svp-stat')); };
+        r0.querySelectorAll('.svp-item, .svp-block, .svp-intro, h2, h3, li, .svp-hbar').forEach(function(e) {
+          if (!stick(e)) cuts.push(Math.max(0, Math.round(e.getBoundingClientRect().top - top0) - 3));
+        });
+        cuts.push(Math.round(r0.getBoundingClientRect().height));
+        cuts.sort(function(x, y) { return x - y; });
+      }).then(function() { return worker.toCanvas().get('canvas'); });
+      var pdfP = html2pdf().set({ jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' } }).from(document.createElement('div')).toPdf().get('pdf');
+      return Promise.all([canvasP, pdfP]).then(function(r) {
+        var canvas = r[0], pdf = r[1];
+        var cssW = canvas.width / SCALE;                 // width html2pdf laid the report out at
+        var pageH = M.h * cssW / M.w;                     // one page's height, in report pixels
+        var y = 0, total = Math.min(cuts[cuts.length - 1] || canvas.height / SCALE, canvas.height / SCALE), pages = [];
+        while (y < total - 1) {
+          var end = y + pageH;
+          if (end < total) {
+            var best = 0;
+            cuts.forEach(function(c) { if (c > y + 40 && c <= end) best = c; });
+            if (best) end = best;
+          } else end = total;
+          pages.push([y, end]);
+          y = end;
+        }
+        pages.forEach(function(pg, i) {
+          var hPx = Math.round((pg[1] - pg[0]) * SCALE);
+          var c = document.createElement('canvas');
+          c.width = canvas.width; c.height = hPx;
+          var ctx = c.getContext('2d');
+          ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+          ctx.drawImage(canvas, 0, Math.round(pg[0] * SCALE), canvas.width, hPx, 0, 0, canvas.width, hPx);
+          if (i > 0) pdf.addPage();
+          pdf.addImage(c.toDataURL('image/jpeg', 0.92), 'JPEG', M.l, M.t, M.w, (pg[1] - pg[0]) * M.w / cssW);
+        });
+        var n = pdf.internal.getNumberOfPages();
+        for (var i = 1; i <= n; i++) {
+          pdf.setPage(i); pdf.setFontSize(8); pdf.setTextColor(120);
+          pdf.text('Auroa School survey results  -  page ' + i + ' of ' + n, 105, 290, { align: 'center' });
+        }
+        pdf.save(fname);
+        done();
+      });
+    })
+    .catch(function(e) { done(); alert('Could not build the PDF: ' + ((e && e.message) || 'unknown error')); });
 }
 
 // Rename the year range in the survey title (e.g. reuse the survey in 2030).
