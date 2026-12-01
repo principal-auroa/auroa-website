@@ -3834,6 +3834,7 @@ body.is-admin .nl-hidden-toggle.has-hidden{display:inline-block;}
           <h3 style="color:#1a2b4a;font-size:15px;font-weight:700;margin:0;">Survey results (admin)</h3>
           <button type="button" class="abar-btn" style="font-size:11px;padding:4px 12px;" onclick="svLoadResults()">↻ Refresh</button>
           <button type="button" class="abar-btn" id="sv-pdf-btn" style="font-size:11px;padding:4px 12px;background:#1a2b4a;" onclick="svDownloadPdf()">⬇ Download PDF report</button>
+          <button type="button" class="abar-btn" id="sv-pdf-person-btn" style="font-size:11px;padding:4px 12px;background:#1a2b4a;" onclick="svDownloadPdf('person')">⬇ Download each person’s responses</button>
           <button type="button" class="abar-btn" style="font-size:11px;padding:4px 12px;" onclick="svRenameYears()">✏ Rename survey years</button>
           <button type="button" class="abar-btn" style="font-size:11px;padding:4px 12px;background:#c0392b;" onclick="svClearResults()">🗑 Clear results</button>
           <span id="sv-admin-count" style="font-size:12px;color:#555;"></span>
@@ -7015,6 +7016,7 @@ function svLoadResults() {
       }
     });
     html += '<div style="margin-top:16px;display:flex;gap:10px;flex-wrap:wrap;"><button type="button" class="hb-submit-btn" onclick="svDownloadPdf()">⬇ Download PDF report (graphs + comments)</button>' +
+            '<button type="button" class="hb-submit-btn" onclick="svDownloadPdf(\'person\')">⬇ Download each person’s responses (PDF)</button>' +
             '<button type="button" class="hb-submit-btn" onclick="svDownloadCsv()">⬇ Download results (spreadsheet)</button></div>';
     out.innerHTML = html;
   })
@@ -7128,71 +7130,172 @@ function svPdfHtml(resp) {
   });
   return h + '</div>';
 }
-function svDownloadPdf() {
+// One section per person: every question with that person's answer; each
+// response starts on a new page.
+function svPdfPersonHtml(resp) {
+  var esc = lunchEsc;
+  var list = resp.slice().sort(function(a, b) { return (a.ts || 0) - (b.ts || 0); });
+  var fmt = function(t) { return t ? new Date(t).toLocaleString('en-NZ', { day: 'numeric', month: 'long', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : ''; };
+  var chip = function(v, opts) {
+    if (!v) return '<span class="svq-none">—</span>';
+    var i = opts.indexOf(v);
+    return '<span class="svq-chip" style="background:' + (i >= 0 ? SV_PDF_COLS[i] : '#888') + ';color:' + (i === 2 ? '#1a2b4a' : '#fff') + ';">' + esc(v) + '</span>';
+  };
+  var h = '<div class="svp svq"><style>' +
+    '.svp{font-family:Quicksand,Arial,sans-serif;color:#1a2b4a;width:100%;box-sizing:border-box;padding-right:8px;background:#fff;font-size:12px;line-height:1.4;}' +
+    '.svq h1{font-size:22px;margin:0 0 4px;font-weight:700;}.svq .svq-sub{color:#555;font-size:13px;margin-bottom:6px;}' +
+    '.svq .svq-head{background:#1a2b4a;color:#fff;border-radius:6px;padding:8px 12px;margin:0 0 8px;}' +
+    '.svq .svq-head b{font-size:16px;}.svq .svq-head span{float:right;font-size:12px;opacity:.9;margin-top:3px;}' +
+    '.svq h3{font-size:13px;margin:9px 0 3px;color:#1a2b4a;border-bottom:2px solid #e08a1e;padding-bottom:2px;}' +
+    '.svq .svq-row{display:flex;align-items:center;border-bottom:1px solid #eceef1;padding:2px 0;font-size:11.5px;}' +
+    '.svq .svq-row .q{flex:1;padding-right:10px;}.svq .svq-row .a{flex:none;width:150px;text-align:right;}' +
+    '.svq .svq-chip{display:inline-block;border-radius:10px;padding:1px 9px;font-size:11px;font-weight:700;}' +
+    '.svq .svq-none{color:#aaa;}.svq .svq-text{background:#f6f7f9;border-left:3px solid #e08a1e;border-radius:4px;padding:6px 9px;white-space:pre-wrap;margin:2px 0 4px;}' +
+    '.svq .svq-label{font-weight:600;margin:6px 0 2px;}.svq .svq-picks{margin:2px 0 4px;}' +
+    '.svq .svq-pick{display:inline-block;background:#e8edf6;border-radius:10px;padding:1px 9px;margin:0 4px 4px 0;font-size:11px;font-weight:600;}' +
+    '</style>';
+  h += '<h1>' + esc('Auroa School — Strategic Planning Survey ' + surveyYears) + '</h1>' +
+       '<div class="svq-sub">Individual responses · <b>' + list.length + '</b> response' + (list.length === 1 ? '' : 's') + ' · each response starts on a new page · made ' +
+       esc(new Date().toLocaleDateString('en-NZ', { day: 'numeric', month: 'long', year: 'numeric' })) + '</div>';
+  list.forEach(function(r, n) {
+    var a = r.answers || {};
+    h += '<div class="' + (n ? 'svp-newpage ' : '') + 'svq-head"><b>Response ' + (n + 1) + ' of ' + list.length + '</b><span>Submitted ' + esc(fmt(r.ts)) + '</span></div>';
+    var goal = '';
+    SURVEY_DEF.forEach(function(q) {
+      if (q.title && /^Goal \d/.test(q.title)) goal = q.title.split(' — ')[0];
+      if (q.title && /^(Section|Final)/.test(q.title)) goal = '';
+      if (q.type === 'intro') return;
+      if (q.title) h += '<h3>' + esc(q.title === 'Looking Ahead' && goal ? goal + ' — Looking Ahead' : q.title) + '</h3>';
+      if (q.type === 'scale') {
+        q.items.forEach(function(item, i) { h += '<div class="svq-row"><div class="q">' + esc(item) + '</div><div class="a">' + chip(a[q.id + '_' + i], q.opts) + '</div></div>'; });
+      } else if (q.type === 'single') {
+        h += '<div class="svq-row"><div class="q">' + esc(q.label) + '</div><div class="a">' + chip(a[q.id], q.opts) + '</div></div>';
+      } else if (q.type === 'checks') {
+        var v = Array.isArray(a[q.id]) ? a[q.id] : [];
+        h += '<div class="svp-item"><div class="svq-label">' + esc(q.label) + '</div><div class="svq-picks">' +
+          (v.length ? v.map(function(x) { return '<span class="svq-pick">' + esc(String(x)) + '</span>'; }).join('') : '<span class="svq-none">No choices</span>') + '</div></div>';
+      } else if (q.type === 'text') {
+        h += '<div class="svp-item"><div class="svq-label">' + esc(q.label) + '</div>' +
+          (a[q.id] ? '<div class="svq-text">' + esc(String(a[q.id])) + '</div>' : '<div class="svq-none">No comment</div>') + '</div>';
+      }
+    });
+  });
+  return h + '</div>';
+}
+// Turn report HTML into an A4 PDF. The report is drawn in pieces (a browser
+// can't draw one very tall picture — iPads especially), each piece is split
+// into pages only at the gaps between blocks, and a piece marked
+// .svp-newpage always starts a new page.
+function svPdfBuild(html, fname, onProgress, q) {
+  q = q || {};
+  var SCALE = q.scale || 2, JPGQ = q.quality || 0.92, M = { t: 12, l: 10, w: 190, h: 271 }, LIMIT = 3500;
+  var holder = document.createElement('div');
+  holder.style.cssText = 'position:absolute;left:-10000px;top:0;width:718px;background:#fff;';
+  holder.innerHTML = html;
+  document.body.appendChild(holder);
+  var root = holder.firstElementChild;
+  var styleHtml = root.querySelector('style') ? root.querySelector('style').outerHTML : '';
+  var rootClass = root.className;
+  // Very long comment lists are split so no piece is too tall.
+  Array.prototype.slice.call(root.children).forEach(function(ch) {
+    if (ch.tagName !== 'OL' || ch.offsetHeight <= LIMIT) return;
+    var lis = Array.prototype.slice.call(ch.children), part = null, ph = 0, start = 1;
+    lis.forEach(function(li, i) {
+      if (!part || ph + li.offsetHeight > LIMIT) { part = document.createElement('ol'); part.start = i + 1; ch.parentNode.insertBefore(part, ch); ph = 0; }
+      ph += li.offsetHeight + 6;
+      part.appendChild(li);
+    });
+    ch.remove();
+  });
+  var kids = Array.prototype.slice.call(root.children).filter(function(ch) { return ch.tagName !== 'STYLE'; });
+  var groups = [], cur = null, curH = 0;
+  kids.forEach(function(ch, i) {
+    var top = ch.getBoundingClientRect().top;
+    var next = kids[i + 1] ? kids[i + 1].getBoundingClientRect().top : root.getBoundingClientRect().bottom;
+    var hgt = Math.max(ch.offsetHeight, next - top);
+    var np = ch.classList.contains('svp-newpage');
+    if (!cur || np || curH + hgt > LIMIT) { cur = { html: '', newPage: np }; groups.push(cur); curH = 0; }
+    cur.html += ch.outerHTML; curH += hgt;
+  });
+  holder.remove();
+  var pdf = null, used = 0, pages = 0;
+  var pdfP = html2pdf().set({ jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' } }).from(document.createElement('div')).toPdf().get('pdf');
+  var newPage = function() { if (pages > 0) pdf.addPage(); pages++; used = 0; };
+  var renderGroup = function(g) {
+    var el2 = document.createElement('div');
+    el2.innerHTML = '<div class="' + rootClass + '" style="padding-top:1px;">' + styleHtml + g.html + '</div>';
+    var cuts = [];
+    var worker = html2pdf().set({ margin: [M.t, M.l, 297 - M.t - M.h, 210 - M.l - M.w], html2canvas: { scale: SCALE, backgroundColor: '#ffffff' }, jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }, pagebreak: { mode: [] } }).from(el2.firstElementChild).toContainer();
+    return worker.get('container').then(function(cont) {
+      var r0 = cont.firstElementChild || cont, top0 = r0.getBoundingClientRect().top;
+      // A page may start at the top of any of these, but never straight after a heading.
+      var stick = function(e) { var p = e.previousElementSibling; return !!p && (/^(H2|H3)$/.test(p.tagName) || p.classList.contains('svp-prompt') || p.classList.contains('svp-stat')); };
+      r0.querySelectorAll('.svp-item, .svp-block, .svp-intro, h2, h3, li, .svp-hbar, .svq-row, .svp-newpage').forEach(function(e) {
+        if (!stick(e)) cuts.push(Math.max(0, Math.round(e.getBoundingClientRect().top - top0) - 3));
+      });
+      cuts.push(Math.round(r0.getBoundingClientRect().height));
+      cuts.sort(function(x, y) { return x - y; });
+      return worker.toCanvas().get('canvas');
+    }).then(function(canvas) {
+      var cssW = canvas.width / SCALE, pageH = M.h * cssW / M.w, mmPerPx = M.w / cssW;
+      var total = Math.min(cuts[cuts.length - 1] || canvas.height / SCALE, canvas.height / SCALE), y = 0;
+      if (pages === 0 || (g.newPage && used > 0)) newPage();
+      while (y < total - 1) {
+        var end = y + (pageH - used);
+        if (end >= total) end = total;
+        else {
+          var best = 0;
+          cuts.forEach(function(c) { if (c > y + (used > 0 ? 0 : 40) && c <= end) best = c; });
+          if (!best && used > 0) { newPage(); continue; }   // doesn't fit in what's left: next page
+          if (best) end = best;
+        }
+        var hPx = Math.round((end - y) * SCALE);
+        if (hPx > 0) {
+          var c = document.createElement('canvas');
+          c.width = canvas.width; c.height = hPx;
+          var ctx = c.getContext('2d');
+          ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+          ctx.drawImage(canvas, 0, Math.round(y * SCALE), canvas.width, hPx, 0, 0, canvas.width, hPx);
+          pdf.addImage(c.toDataURL('image/jpeg', JPGQ), 'JPEG', M.l, M.t + used * mmPerPx, M.w, (end - y) * mmPerPx);
+        }
+        used += end - y; y = end;
+        if (y < total - 1) newPage();
+      }
+    });
+  };
+  return pdfP.then(function(p) {
+    pdf = p;
+    var chain = Promise.resolve();
+    groups.forEach(function(g, i) {
+      chain = chain.then(function() { if (onProgress) onProgress(Math.round(i / groups.length * 100)); return renderGroup(g); });
+    });
+    return chain;
+  }).then(function() {
+    var n = pdf.internal.getNumberOfPages();
+    for (var i = 1; i <= n; i++) {
+      pdf.setPage(i); pdf.setFontSize(8); pdf.setTextColor(120);
+      pdf.text('Auroa School survey results  -  page ' + i + ' of ' + n, 105, 290, { align: 'center' });
+    }
+    pdf.save(fname);
+  });
+}
+function svDownloadPdf(kind) {
   if (typeof html2pdf !== 'function') { alert('PDF library is still loading — try again in a moment.'); return; }
-  var btns = document.querySelectorAll('#sv-pdf-btn');
+  var byPerson = kind === 'person';
+  var btnLabel = byPerson ? '⬇ Download each person’s responses' : '⬇ Download PDF report';
+  var btns = document.querySelectorAll(byPerson ? '#sv-pdf-person-btn' : '#sv-pdf-btn');
   btns.forEach(function(b) { b.disabled = true; b.textContent = 'Building PDF…'; });
-  var done = function() { btns.forEach(function(b) { b.disabled = false; b.textContent = '⬇ Download PDF report'; }); };
+  var done = function() { btns.forEach(function(b) { b.disabled = false; b.textContent = btnLabel; }); };
   fetch('/api/survey/results', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: window.__adminPw || '' }) })
     .then(function(r) { return r.json(); })
     .then(function(b) {
       var resp = (b && b.responses) || [];
       if (!resp.length) { done(); alert('There are no survey responses yet.'); return; }
-      var holder = document.createElement('div');
-      holder.innerHTML = svPdfHtml(resp);
-      var rep = holder.firstChild;
       var d = new Date();
-      var fname = 'Parent Survey Report ' + String(d.getDate()).padStart(2, '0') + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + d.getFullYear() + '.pdf';
-      var SCALE = 2, M = { t: 12, l: 10, w: 190, h: 271 };
-      // html2pdf lays the report out in its own container: measure the safe
-      // page-break points THERE (the same copy it takes the picture of). A page
-      // may start at the top of any of these blocks, but never straight after
-      // a heading (headings stay with what follows them).
-      var cuts = [];
-      var worker = html2pdf().set({ margin: [M.t, M.l, 297 - M.t - M.h, 210 - M.l - M.w], html2canvas: { scale: SCALE, backgroundColor: '#ffffff' }, jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }, pagebreak: { mode: [] } }).from(rep).toContainer();
-      var canvasP = worker.get('container').then(function(cont) {
-        var r0 = cont.firstElementChild || cont, top0 = r0.getBoundingClientRect().top;
-        var stick = function(e) { var p = e.previousElementSibling; return !!p && (/^(H2|H3)$/.test(p.tagName) || p.classList.contains('svp-prompt') || p.classList.contains('svp-stat')); };
-        r0.querySelectorAll('.svp-item, .svp-block, .svp-intro, h2, h3, li, .svp-hbar').forEach(function(e) {
-          if (!stick(e)) cuts.push(Math.max(0, Math.round(e.getBoundingClientRect().top - top0) - 3));
-        });
-        cuts.push(Math.round(r0.getBoundingClientRect().height));
-        cuts.sort(function(x, y) { return x - y; });
-      }).then(function() { return worker.toCanvas().get('canvas'); });
-      var pdfP = html2pdf().set({ jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' } }).from(document.createElement('div')).toPdf().get('pdf');
-      return Promise.all([canvasP, pdfP]).then(function(r) {
-        var canvas = r[0], pdf = r[1];
-        var cssW = canvas.width / SCALE;                 // width html2pdf laid the report out at
-        var pageH = M.h * cssW / M.w;                     // one page's height, in report pixels
-        var y = 0, total = Math.min(cuts[cuts.length - 1] || canvas.height / SCALE, canvas.height / SCALE), pages = [];
-        while (y < total - 1) {
-          var end = y + pageH;
-          if (end < total) {
-            var best = 0;
-            cuts.forEach(function(c) { if (c > y + 40 && c <= end) best = c; });
-            if (best) end = best;
-          } else end = total;
-          pages.push([y, end]);
-          y = end;
-        }
-        pages.forEach(function(pg, i) {
-          var hPx = Math.round((pg[1] - pg[0]) * SCALE);
-          var c = document.createElement('canvas');
-          c.width = canvas.width; c.height = hPx;
-          var ctx = c.getContext('2d');
-          ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
-          ctx.drawImage(canvas, 0, Math.round(pg[0] * SCALE), canvas.width, hPx, 0, 0, canvas.width, hPx);
-          if (i > 0) pdf.addPage();
-          pdf.addImage(c.toDataURL('image/jpeg', 0.92), 'JPEG', M.l, M.t, M.w, (pg[1] - pg[0]) * M.w / cssW);
-        });
-        var n = pdf.internal.getNumberOfPages();
-        for (var i = 1; i <= n; i++) {
-          pdf.setPage(i); pdf.setFontSize(8); pdf.setTextColor(120);
-          pdf.text('Auroa School survey results  -  page ' + i + ' of ' + n, 105, 290, { align: 'center' });
-        }
-        pdf.save(fname);
-        done();
-      });
+      var fname = (byPerson ? 'Parent Survey Responses ' : 'Parent Survey Report ') + String(d.getDate()).padStart(2, '0') + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + d.getFullYear() + '.pdf';
+      return svPdfBuild(byPerson ? svPdfPersonHtml(resp) : svPdfHtml(resp), fname, function(p) {
+        btns.forEach(function(x) { x.textContent = 'Building PDF… ' + p + '%'; });
+      }, byPerson ? { scale: 1.5, quality: 0.75 } : { scale: 2, quality: 0.88 }).then(done);
     })
     .catch(function(e) { done(); alert('Could not build the PDF: ' + ((e && e.message) || 'unknown error')); });
 }
@@ -15011,6 +15114,23 @@ function pmGetLastSeenId() {
 function pmSetLastSeenId(id) {
   try { localStorage.setItem('pm_last_seen_id', id || ''); } catch (e) {}
 }
+// When the parent last opened Messages, as the newest message's time then.
+// (Kept as a time, not a message id: if that message was later deleted the
+// id no longer matched and EVERY message counted as unread.)
+function pmGetLastSeenTs() {
+  try { var v = Number(localStorage.getItem('pm_last_seen_ts')); return isFinite(v) && v > 0 ? v : 0; } catch (e) { return 0; }
+}
+function pmSetLastSeenTs(t) {
+  try { localStorage.setItem('pm_last_seen_ts', String(t || 0)); } catch (e) {}
+}
+// The icon's red number is shared with the service worker (it adds one per alert).
+function pmSetIconBadge(n) {
+  try { if (window.caches) caches.open('auroa-badge').then(function(c) { return c.put('/__badge-count', new Response(String(n))); }).catch(function(){}); } catch (e) {}
+  try {
+    if (n > 0 && navigator.setAppBadge) navigator.setAppBadge(n).catch(function(){});
+    else if (navigator.clearAppBadge) navigator.clearAppBadge().catch(function(){});
+  } catch (e) {}
+}
 
 function urlBase64ToUint8Array(b64) {
   var padding = '='.repeat((4 - b64.length % 4) % 4);
@@ -15411,10 +15531,8 @@ function pmRenderList() {
   if (!wrap) return;
   wrap.innerHTML = '';
   var visible = pmVisibleMessages();
-  var lastSeen = pmGetLastSeenId();
   var sorted = visible.slice().sort(function(a, b) { return b.createdAt - a.createdAt; });
-  var lastSeenMsg = visible.find(function(m) { return m.id === lastSeen; });
-  var lastSeenTime = lastSeenMsg ? lastSeenMsg.createdAt : 0;
+  var lastSeenTime = pmLastSeenTime(visible);
   sorted.forEach(function(m) {
     var card = document.createElement('div');
     var isNewsletter = (m.source === 'newsletter');
@@ -15488,11 +15606,21 @@ function pmRenderList() {
   pmUpdateUnreadIndicators();
 }
 
+function pmLastSeenTime(visible) {
+  var ts = pmGetLastSeenTs();
+  if (ts) return ts;
+  // First time on this version: carry over the old seen-message marker, or —
+  // on a phone that has never opened Messages — start from now (0 new).
+  var old = pmGetLastSeenId();
+  var m = old && (parentMessages || []).find(function(x) { return x.id === old; });
+  var newest = visible.reduce(function(a, x) { return Math.max(a, x.createdAt || 0); }, 0);
+  ts = m ? m.createdAt : newest;
+  if (ts) pmSetLastSeenTs(ts);
+  return ts;
+}
 function pmUpdateUnreadIndicators() {
   var visible = pmVisibleMessages();
-  var lastSeen = pmGetLastSeenId();
-  var lastSeenMsg = visible.find(function(m) { return m.id === lastSeen; });
-  var lastSeenTime = lastSeenMsg ? lastSeenMsg.createdAt : 0;
+  var lastSeenTime = pmLastSeenTime(visible);
   var unread = visible.filter(function(m) { return m.createdAt > lastSeenTime; }).length;
   // Sidebar badge
   var badge = el('sidebar-msg-badge');
@@ -15500,18 +15628,15 @@ function pmUpdateUnreadIndicators() {
     badge.textContent = unread > 99 ? '99+' : String(unread);
     badge.classList.toggle('show', unread > 0);
   }
-  // App icon badge (PWA)
-  if (navigator.setAppBadge) {
-    if (unread > 0) navigator.setAppBadge(unread).catch(function(){});
-    else navigator.clearAppBadge && navigator.clearAppBadge().catch(function(){});
-  }
+  // App icon red number: the same count (and the service worker carries on from it).
+  if (parentMessages && parentMessages.length) pmSetIconBadge(unread);
 }
 
 function pmMarkAllRead() {
   var visible = pmVisibleMessages();
   if (!visible.length) return;
   var newest = visible.reduce(function(a, b) { return (a && a.createdAt > b.createdAt) ? a : b; });
-  if (newest) pmSetLastSeenId(newest.id);
+  if (newest) { pmSetLastSeenId(newest.id); pmSetLastSeenTs(newest.createdAt); }
   pmUpdateUnreadIndicators();
   pmRenderList();
 }

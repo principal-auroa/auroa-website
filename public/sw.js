@@ -10,7 +10,17 @@
 //   - HTML pages + /api/*         -> network-first with cache fallback, so
 //     content stays fresh when online but still renders when the network drops.
 
-const CACHE = 'auroa-cache-v76';
+const CACHE = 'auroa-cache-v77';
+// The app icon's red number lives in its own small cache (shared with the page)
+// so it survives updates: new alerts since the parent last opened Messages.
+const BADGE_CACHE = 'auroa-badge';
+const BADGE_KEY = '/__badge-count';
+async function badgeGet() {
+  try { const r = await (await caches.open(BADGE_CACHE)).match(BADGE_KEY); return r ? (parseInt(await r.text(), 10) || 0) : 0; } catch (_) { return 0; }
+}
+async function badgeSet(n) {
+  try { await (await caches.open(BADGE_CACHE)).put(BADGE_KEY, new Response(String(n))); } catch (_) {}
+}
 const SHELL = ['/', '/icon.svg', '/icon-192.png', '/badge-96.png', '/manifest.webmanifest'];
 
 self.addEventListener('install', (e) => {
@@ -26,7 +36,7 @@ self.addEventListener('install', (e) => {
 self.addEventListener('activate', (e) => {
   e.waitUntil((async () => {
     const keys = await caches.keys();
-    await Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)));
+    await Promise.all(keys.filter((k) => k !== CACHE && k !== BADGE_CACHE).map((k) => caches.delete(k)));
     await self.clients.claim();
   })());
 });
@@ -115,7 +125,8 @@ self.addEventListener('push', (event) => {
   const title = data.title || 'Auroa School';
   const body  = data.body  || '';
   const url   = data.url   || '/';
-  const count = typeof data.count === 'number' ? data.count : null;
+  // Counts towards the icon's red number (Messages-page alerts only).
+  const counts = data.badge === true;
   const image = typeof data.image === 'string' ? data.image : null;
   const id    = typeof data.id === 'string' ? data.id : '';
 
@@ -132,6 +143,9 @@ self.addEventListener('push', (event) => {
     // replace the last one, so a parent could miss an earlier alert.
     tag:   id ? 'auroa-' + id : 'auroa-message',
     renotify: true,
+    // Keep the alert on screen / in the list until the parent deals with it
+    // (where the phone supports it), rather than letting it time out.
+    requireInteraction: true,
     data: { url }
   };
   // Large preview image (supported on Android/Chrome; ignored elsewhere).
@@ -158,9 +172,16 @@ self.addEventListener('push', (event) => {
   }).catch(() => {});
 
   const tasks = [show, ack];
-  // Bump the app icon badge (Chrome desktop/Android, Safari iOS 16.4+ PWA).
-  if (count != null && self.navigator && typeof self.navigator.setAppBadge === 'function') {
-    tasks.push(self.navigator.setAppBadge(count).catch(() => {}));
+  // App icon red number = alerts since the parent last opened Messages: add one
+  // per alert (the page resets it to 0 when Messages is opened).
+  if (counts) {
+    tasks.push((async () => {
+      const n = (await badgeGet()) + 1;
+      await badgeSet(n);
+      if (self.navigator && typeof self.navigator.setAppBadge === 'function') {
+        try { await self.navigator.setAppBadge(n); } catch (_) {}
+      }
+    })());
   }
   event.waitUntil(Promise.all(tasks));
 });

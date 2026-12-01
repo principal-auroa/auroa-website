@@ -3604,7 +3604,6 @@ async function notifyAll({ title, body, url, source, groupId, image, images, rep
     sentNames: []              // names of devices the push service accepted (null = unnamed)
   };
   if (doPush && wp && targetSubs.length) {
-    const pageCount = data.parentMessages.filter(m => showsOnMessagesPage(m.source)).length;
     const payloadObj = {
       title: msg.title,
       // The notification preview is plain text, so show link markup as just
@@ -3616,7 +3615,10 @@ async function notifyAll({ title, body, url, source, groupId, image, images, rep
       id:    msg.id     // lets the phone report back once it has shown it
     };
     if (msg.image) payloadObj.image = '/uploads/' + msg.image;
-    if (showOnPage) payloadObj.count = pageCount;
+    // The phone keeps its own unread count (new alerts since the parent last
+    // opened Messages) — this just says the alert counts towards it. (The old
+    // 'count' was the TOTAL of messages on the page, which showed odd numbers.)
+    if (showOnPage) payloadObj.badge = true;
     const payload = JSON.stringify(payloadObj);
     // urgency:'high' tells Apple/Google to deliver NOW. Without it the default
     // is "normal", which iOS batches and can hold for hours (delivering only
