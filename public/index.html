@@ -13638,9 +13638,7 @@ function renderLunchAdmin() {
   weekLabel.textContent = currentWeek;
 
   // Current-term orders (since last reset)
-  var currentTermOrders = lunchOrders.filter(function(o){
-    return (o.submittedAt || 0) >= lunchResetAt;
-  });
+  var currentTermOrders = lunchCurrentTermOrders();
 
   // This week's orders (subset of current-term)
   var weekOrders = lunchOrders.filter(function(o){ return o.weekKey === currentWeek; });
@@ -13953,14 +13951,22 @@ function downloadLunchWeekCsv() {
   lunchDownloadCsv(rows, 'auroa-lunch-orders-' + currentWeek + '.csv');
 }
 
+// Orders in the current term: everything since the running totals were last reset.
+// The page and the running-totals download both use this, so they always match.
+function lunchCurrentTermOrders() {
+  return lunchOrders.filter(function(o){ return (o.submittedAt || 0) >= lunchResetAt; });
+}
+
 function downloadLunchRunningCsv() {
+  var termOrders = lunchCurrentTermOrders();
   var rows = [];
-  rows.push(['Auroa School Lunch - Running Totals']);
+  rows.push(['Auroa School Lunch - Running Totals (current term)']);
   rows.push(['Generated', new Date().toLocaleString()]);
+  rows.push(['Covers', lunchResetAt ? 'Orders since the reset on ' + new Date(lunchResetAt).toLocaleDateString() : 'All orders (no reset yet)']);
   rows.push([]);
-  rows.push(['ALL-TIME TOTALS']);
+  rows.push(['CURRENT TERM TOTALS']);
   rows.push(['Item', 'Total ordered', 'Total revenue']);
-  var allTotals = lunchAggregate(lunchOrders);
+  var allTotals = lunchAggregate(termOrders);
   var grandQty = 0; var grandRevenue = 0;
   LUNCH_MENU.forEach(function(it) {
     var t = allTotals[it.id] || { qty: 0, revenue: 0 };
@@ -13969,13 +13975,13 @@ function downloadLunchRunningCsv() {
   });
   rows.push(['Grand total', grandQty, '$' + grandRevenue.toFixed(2)]);
   rows.push([]);
-  rows.push(['WEEK-BY-WEEK BREAKDOWN']);
+  rows.push(['WEEK-BY-WEEK BREAKDOWN (CURRENT TERM)']);
   var header = ['Week of'];
   LUNCH_MENU.forEach(function(it){ header.push(it.name); });
   header.push('Revenue');
   rows.push(header);
   var byWeek = {};
-  lunchOrders.forEach(function(o) {
+  termOrders.forEach(function(o) {
     if (!byWeek[o.weekKey]) byWeek[o.weekKey] = [];
     byWeek[o.weekKey].push(o);
   });
