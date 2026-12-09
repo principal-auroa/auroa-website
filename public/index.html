@@ -1870,6 +1870,15 @@ body.is-admin .ss-bar{display:flex;}
 }
 .ss-lock-badge.show{display:flex;}
 .ss-wrap{display:flex;flex-direction:column;}
+body:not(.is-admin) .ss-wrap.ss-blank{display:none;}
+.ss-add-wrap{display:none;}
+body.is-admin .ss-add-wrap{display:flex;gap:8px;}
+.ss-add-slot{height:220px;border:2px dashed #9aa7bd;border-radius:8px;background:#f4f7fb;color:#1a2b4a;
+  font-family:'Quicksand',sans-serif;font-weight:700;font-size:15px;cursor:pointer;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;}
+.ss-add-slot span{font-size:38px;line-height:1;}
+.ss-add-slot:hover{background:#e9eff8;border-color:#1a2b4a;}
+.ss-remove-slot{background:none;border:none;color:#c0392b;font-family:'Quicksand',sans-serif;font-size:12px;font-weight:600;cursor:pointer;padding:2px;}
 .ss-caption{
   width:100%;text-align:center;
   font-family:'Quicksand',sans-serif;font-size:13px;color:#333;
@@ -4412,8 +4421,16 @@ body.is-admin .nl-hidden-toggle.has-hidden{display:inline-block;}
                Assessments staff calendar (which can also push events here). -->
           <label class="hb-label" for="ue-name">Event name <span class="hb-required">*</span></label>
           <input id="ue-name" class="hb-input" type="text" required placeholder="e.g. School Disco" maxlength="200" />
-          <label class="hb-label" for="ue-date">Date <span class="hb-required">*</span></label>
-          <input id="ue-date" class="hb-input" type="date" required />
+          <div class="hb-row">
+            <div class="hb-field">
+              <label class="hb-label" for="ue-date">Start date <span class="hb-required">*</span></label>
+              <input id="ue-date" class="hb-input" type="date" required onchange="ueSyncEndMin()" />
+            </div>
+            <div class="hb-field">
+              <label class="hb-label" for="ue-enddate">Finish date <span style="font-weight:400;color:#888;">(if over more than one day)</span></label>
+              <input id="ue-enddate" class="hb-input" type="date" />
+            </div>
+          </div>
           <label style="display:inline-flex;align-items:center;gap:6px;font-size:13px;margin:10px 0 4px;cursor:pointer;">
             <input type="checkbox" id="ue-allday" onchange="ueToggleAllDay()" style="width:16px;height:16px;cursor:pointer;"> All day
           </label>
@@ -5900,6 +5917,10 @@ function applyState(data) {
 
       // Load staff data
       if (data.staffSlots) staffData = data.staffSlots;
+      // How many staff boxes: at least 15, more once an admin adds them.
+      var _ssMax = 0;
+      Object.keys(staffData).forEach(function(k){ var n = parseInt(String(k).replace('ss-', ''), 10); if (n > _ssMax) _ssMax = n; });
+      SS_TOTAL = Math.max(15, Number(data.staffSlotCount) || 0, _ssMax);
       for (var i = 1; i <= SS_TOTAL; i++) {
         var sid = 'ss-' + i;
         var imgs = (staffData[sid] && staffData[sid].images) || [];
@@ -9437,7 +9458,7 @@ function renderSidebarPages() {
     return null;
   }
 
-  function renderPage(pg, colorClass, lastInGroup) {
+  function renderPage(pg, colorClass, lastInGroup, target) {
     if (!pg) return;
     var div = document.createElement('div');
     div.className = 'sb-page-wrap' + (pg.hidden ? ' sb-hidden' : '');
@@ -9456,7 +9477,7 @@ function renderSidebarPages() {
     sbFillTools(adminRow, pg.hidden,
       function(){ pageRename(pg); }, function(){ pageToggleHide(pg); }, function(){ pageDelete(pg); });
     div.appendChild(adminRow);
-    wrap.appendChild(div);
+    (target || wrap).appendChild(div);
   }
 
   // A fixed (non-page) button; key = its entry in sbBtnSettings. It goes in
@@ -9520,7 +9541,7 @@ function renderSidebarPages() {
   renderPage(findPage('pg-camps'), 'camps-page');
 
   // Remaining pages — plain style, original order
-  var alreadyRendered = { 'pg-educate':1, 'pg-newentrant':1, 'pg-classroom':1, 'pg-events':1, 'pg-sports':1, 'pg-trips':1, 'pg-absence':1,
+  var alreadyRendered = { 'pg-educate':1, 'pg-newentrant':1, 'pg-classroom':1, 'pg-staff':1, 'pg-events':1, 'pg-sports':1, 'pg-trips':1, 'pg-absence':1,
                           'pg-buses':1, 'pg-year78':1, 'pg-apple':1, 'pg-camps':1 };
   pageConfig.forEach(function(pg) {
     if (alreadyRendered[pg.id]) return;
@@ -9529,6 +9550,16 @@ function renderSidebarPages() {
     if (SPECIAL_PILLS[pg.id]) return;
     renderPage(pg, null);
   });
+
+  // Bottom of the menu — yellow: Staff at Auroa, then School Policies (opens SchoolDocs),
+  // below Register for Messages.
+  var bottomWrap = el('sidebar-bottom-wrap');
+  if (bottomWrap) bottomWrap.innerHTML = '';
+  renderPage(findPage('pg-staff'), 'group-gold', false, bottomWrap);
+  renderSynthetic('policies', 'School Policies', 'group-gold', function(e){
+    if (e) e.preventDefault();
+    window.open('https://policies.schooldocs.co.nz/auroa', '_blank', 'noopener');
+  }, 'policies-btn', true, bottomWrap);
 
   // Show the special pills under Enrol Here when the page is published
   // (admins always see them, faded while hidden, with Rename/Hide/Delete).
@@ -9581,7 +9612,7 @@ function pageRename(pg) {
 var sbBtnSettings = {};
 var SB_FIXED_LABELS = { enrol:'Enrol Here', contact:'Contact Us', home:'Home', stationery:'Order Stationery',
   lunch:'School Lunch Orders', newsletter:'School Newsletter', notifications:'School notifications',
-  hall:'Hall Bookings', portal:'Register for Messages',
+  hall:'Hall Bookings', portal:'Register for Messages', policies:'School Policies',
   'pg-classlist':'2027 Class List Requests', 'pg-petday':'Lamb / Calf / Pet Day', 'pg-survey':'School Survey', 'pg-triathlon':'Triathlon', 'pg-jobs':'Job Opportunities', 'pg-concert':'Concert Ticket Bookings' };
 
 // ---- Job Opportunities: a pill that can sit anywhere in the menu ----
@@ -12772,6 +12803,8 @@ function ssIsLocked(slotId, filename) {
 }
 function ssRender(slotId) {
   var sd = staffData[slotId] || { images: [], locks: {} };
+  var _box = el(slotId);
+  if (_box && _box.parentElement) _box.parentElement.classList.toggle('ss-blank', !(sd.images || []).length && !(sd.caption || '').trim());
   if (!staffCarousel[slotId]) staffCarousel[slotId] = { idx: 0, timer: null };
   var c = staffCarousel[slotId];
   if (c.idx >= sd.images.length) c.idx = 0;
@@ -12989,6 +13022,31 @@ function renderStaffPage() {
     cap.style.height = 'auto';
     cap.style.height = cap.scrollHeight + 'px';
   }
+  // Admins: add another staff box (and take away the last one while it is still empty).
+  var addWrap = document.createElement('div');
+  addWrap.className = 'ss-wrap ss-add-wrap';
+  var lastId = 'ss-' + SS_TOTAL, last = staffData[lastId];
+  var lastEmpty = SS_TOTAL > 1 && !(last && ((last.images || []).length || (last.caption || '').trim()));
+  addWrap.innerHTML = '<button type="button" class="ss-add-slot" onclick="ssAddSlot()"><span>+</span>Add another staff photo</button>' +
+    (lastEmpty ? '<button type="button" class="ss-remove-slot" onclick="ssRemoveLastSlot()">Remove the last (empty) box</button>' : '');
+  grid.appendChild(addWrap);
+}
+
+function ssAddSlot() {
+  SS_TOTAL++;
+  apiSave('staffSlotCount', SS_TOTAL, function() { flashSave('Staff box added — press + on it to add a photo.'); });
+  renderStaffPage();
+  var box = el('ss-' + SS_TOTAL);
+  if (box) box.scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+function ssRemoveLastSlot() {
+  var sid = 'ss-' + SS_TOTAL, sd = staffData[sid];
+  if (sd && ((sd.images || []).length || (sd.caption || '').trim())) { flashSave('That box has a photo or name in it.'); return; }
+  if (SS_TOTAL <= 1) return;
+  delete staffData[sid];
+  SS_TOTAL--;
+  apiSave('staffSlotCount', SS_TOTAL, function() { flashSave('Box removed.'); });
+  renderStaffPage();
 }
 
 function ssLoadCaptions() {
@@ -13382,6 +13440,9 @@ document.addEventListener('click', function(e) {
   <button class="sidebar-btn parent-portal" id="portal-btn"
           onclick="window.open('https://auroa-students-production.up.railway.app/parent','_blank','noopener')">Register for Messages</button>
   </div>
+
+  <!-- Bottom of the menu (yellow): Staff at Auroa, School Policies — filled by the sidebar builder -->
+  <div id="sidebar-bottom-wrap"></div>
 
   <div id="sidebar-audio-wrap">
     <div id="sidebar-audio-label">Page Audio</div>
@@ -16922,6 +16983,8 @@ function ueStartEdit(id) {
   if (!ev) return;
   ueEditingId = id;
   el('ue-date').value = ev.date || '';
+  el('ue-enddate').value = (ev.endDate && ev.endDate !== ev.date) ? ev.endDate : '';
+  ueSyncEndMin();
   ueWriteTime(ev);
   el('ue-color').value = ev.color || '#dbeafe';
   el('ue-name').value = ev.name || '';
@@ -16936,6 +16999,8 @@ function ueStartEdit(id) {
 function ueCancelEdit() {
   ueEditingId = null;
   el('ue-date').value = '';
+  el('ue-enddate').value = '';
+  ueSyncEndMin();
   ueWriteTime(null);
   el('ue-color').value = '#dbeafe';
   el('ue-name').value = '';
@@ -16992,13 +17057,24 @@ function ueFmtTimes(ev) {
 }
 window.addEventListener('DOMContentLoaded', ueBuildHours);
 
+// The finish date cannot be before the start date.
+function ueSyncEndMin() {
+  var s = el('ue-date'), e = el('ue-enddate');
+  if (!s || !e) return;
+  e.min = s.value || '';
+  if (e.value && s.value && e.value < s.value) e.value = '';
+}
+
 function submitUpcomingEvent() {
   var msg = el('ue-form-msg');
   var btn = el('ue-submit-btn');
   msg.textContent = '';
   var _t = ueReadTime();
+  var _start = el('ue-date').value, _end = el('ue-enddate').value;
+  if (_end && _start && _end < _start) { msg.textContent = 'The finish date is before the start date.'; return; }
   var payload = {
-    date:    el('ue-date').value,
+    date:    _start,
+    endDate: (_end && _end > _start) ? _end : _start,
     time:    _t.time,
     endTime: _t.endTime,
     allDay:  _t.allDay,
@@ -17052,7 +17128,7 @@ function renderUeAdminList() {
   // Show future events first, sorted by date+time; past events at the bottom
   var todayIso = new Date().toISOString().slice(0, 10);
   var sorted = upcomingEvents.slice().sort(function(a, b) {
-    var aFut = a.date >= todayIso, bFut = b.date >= todayIso;
+    var aFut = ueEventEnd(a) >= todayIso, bFut = ueEventEnd(b) >= todayIso; // still under way = upcoming
     if (aFut !== bFut) return aFut ? -1 : 1;
     if (a.date !== b.date) return a.date < b.date ? -1 : 1;
     return (a.time || '').localeCompare(b.time || '');
