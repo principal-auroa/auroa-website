@@ -2207,6 +2207,20 @@ body.is-admin .cl-img-admin-bar{display:flex;}
 .cl-img-admin-bar label{background:#1a2b4a;color:#fff;}
 .cl-img-admin-bar label input{display:none;}
 .cl-img-admin-bar button{background:#c0392b;color:#fff;}
+/* Classrooms page: an empty slot is hidden from visitors; admins get a full-width upload box */
+.cl-full-img-slot.cl-empty{display:none;}
+body.is-admin .cl-full-img-slot.cl-empty{display:block;background:none;}
+.cl-full-img-slot.cl-empty .cl-img-admin-bar{display:none;}
+.cl-upload-box{display:none;}
+body.is-admin .cl-full-img-slot.cl-empty .cl-upload-box{
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;
+  width:100%;min-height:220px;box-sizing:border-box;border:2px dashed #9aa7bd;border-radius:10px;
+  background:#f4f7fb;color:#1a2b4a;font-family:'Quicksand',sans-serif;font-weight:700;font-size:16px;cursor:pointer;
+}
+.cl-upload-box:hover{background:#e9eff8;border-color:#1a2b4a;}
+.cl-upload-box small{font-weight:500;font-size:12px;color:#667;}
+.cl-upload-icon{font-size:34px;line-height:1;}
+.cl-upload-box input{display:none;}
 
 /* Newsletter page */
 .nl-admin-bar{display:none;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:20px;}
@@ -4600,23 +4614,23 @@ body.is-admin .nl-hidden-toggle.has-hidden{display:inline-block;}
     <div class="pg-body">
       <div class="pg-title-row">
         <button class="back-btn" onclick="goHome()">← Back</button>
-        <h1 class="pg-title">Classroom Lists</h1>
+        <h1 class="pg-title">Classrooms</h1>
       </div>
       <div class="editable" id="ec-classroom">
-        <p>Current classroom lists and teacher information.</p>
+        <p>Information about our classrooms.</p>
       </div>
-      <div class="cl-full-img-slot">
+      <!-- One picture, the full width of the page. Admins see an upload box while it is empty. -->
+      <div class="cl-full-img-slot cl-empty" id="cl-slot-1">
         <img loading="lazy" decoding="async" id="cl-img-1" alt="" style="display:none">
+        <label class="cl-upload-box">
+          <span class="cl-upload-icon">🖼</span>
+          <span>Upload image</span>
+          <small>It will show the full width of the page</small>
+          <input type="file" accept="image/*" onchange="uploadClassroomImg('1',this)">
+        </label>
         <div class="cl-img-admin-bar">
-          <label>Upload Image<input type="file" accept="image/*" onchange="uploadClassroomImg('1',this)"></label>
+          <label>Replace image<input type="file" accept="image/*" onchange="uploadClassroomImg('1',this)"></label>
           <button onclick="removeClassroomImg('1')">Remove</button>
-        </div>
-      </div>
-      <div class="cl-full-img-slot">
-        <img loading="lazy" decoding="async" id="cl-img-2" alt="" style="display:none">
-        <div class="cl-img-admin-bar">
-          <label>Upload Image<input type="file" accept="image/*" onchange="uploadClassroomImg('2',this)"></label>
-          <button onclick="removeClassroomImg('2')">Remove</button>
         </div>
       </div>
     </div>
@@ -5388,7 +5402,7 @@ var PAGE_CONFIG_DEFAULTS = [
   { id:'pg-buses',      label:'Buses',              hidden:false },
   { id:'pg-year78',     label:'Year 7/8 Program',   hidden:false },
   { id:'pg-apple',      label:'Apple Distinguished School', hidden:false },
-  { id:'pg-classroom',  label:'Classroom Lists',    hidden:false },
+  { id:'pg-classroom',  label:'Classrooms',         hidden:false },
   { id:'pg-staff',      label:'Staff at Auroa',     hidden:false },
   { id:'pg-absence',    label:'Student Absence Notification', hidden:false },
 ];
@@ -5666,6 +5680,16 @@ function applyState(data) {
       // the 👁 Show toggle in the sidebar when registrations open).
       if (!pageConfig.some(function(p){ return p.id === 'pg-petday'; })) {
         pageConfig.push({ id:'pg-petday', label:'Lamb / Calf / Pet Day', hidden:true });
+      }
+      // The old (hidden, unused) "Classroom Lists" page is now the Classrooms page:
+      // renamed and shown, as a blue button under New Entrant Info.
+      pageConfig.forEach(function(p) {
+        if (p.id === 'pg-classroom' && p.label === 'Classroom Lists') { p.label = 'Classrooms'; p.hidden = false; }
+      });
+      if (!pageConfig.some(function(p){ return p.id === 'pg-classroom'; })) {
+        var _nei = pageConfig.findIndex(function(p){ return p.id === 'pg-newentrant'; });
+        var _clCfg = { id:'pg-classroom', label:'Classrooms', hidden:false };
+        if (_nei >= 0) pageConfig.splice(_nei + 1, 0, _clCfg); else pageConfig.push(_clCfg);
       }
       // The pill now shows the page's (renamable) label; keep the old pill text.
       pageConfig.forEach(function(p) {
@@ -9456,7 +9480,9 @@ function renderSidebarPages() {
   // Group 1 — light blue: Home, About us, New Entrant Info
   renderSynthetic('home', 'Home', 'group-blue', function(e){ bubbleGo(e, 'pg-home'); });
   renderPage(findPage('pg-educate'),    'group-blue');
-  renderPage(findPage('pg-newentrant'), 'group-blue', true);
+  renderPage(findPage('pg-newentrant'), 'group-blue');
+  // Classrooms — blue, directly under New Entrant Info.
+  renderPage(findPage('pg-classroom'),  'group-blue', true);
 
   // Group 2 — red: Upcoming Events, Sports & Events
   renderPage(findPage('pg-events'), 'group-red');
@@ -9494,7 +9520,7 @@ function renderSidebarPages() {
   renderPage(findPage('pg-camps'), 'camps-page');
 
   // Remaining pages — plain style, original order
-  var alreadyRendered = { 'pg-educate':1, 'pg-newentrant':1, 'pg-events':1, 'pg-sports':1, 'pg-trips':1, 'pg-absence':1,
+  var alreadyRendered = { 'pg-educate':1, 'pg-newentrant':1, 'pg-classroom':1, 'pg-events':1, 'pg-sports':1, 'pg-trips':1, 'pg-absence':1,
                           'pg-buses':1, 'pg-year78':1, 'pg-apple':1, 'pg-camps':1 };
   pageConfig.forEach(function(pg) {
     if (alreadyRendered[pg.id]) return;
@@ -9785,7 +9811,7 @@ var PAGE_LABELS = {
   'pg-jobs': 'Job Opportunities', 'pg-job-apply': 'Job Application', 'pg-concert': 'Concert Ticket Bookings',
   'pg-year78': 'Year 7/8', 'pg-apple': 'Apple Distinguished School', 'pg-camps': 'Camps / Day Trips', 'pg-trips': 'School Trips', 'pg-trip': 'School Trip',
   'pg-events': 'Upcoming Events',
-  'pg-classroom': 'Classroom Lists', 'pg-staff': 'Staff at Auroa',
+  'pg-classroom': 'Classrooms', 'pg-staff': 'Staff at Auroa',
   'pg-linkdetail': 'Link Page',
   'pg-newsletter': 'School Newsletter',
   'pg-absence': 'Student Absence Notification'
@@ -12568,6 +12594,8 @@ function renderClassroomImages() {
       if (classroomImages[slot]) { img.src = '/uploads/' + classroomImages[slot]; img.style.display = 'block'; }
       else { img.src = ''; img.style.display = 'none'; }
     }
+    var slotEl = el('cl-slot-' + slot);
+    if (slotEl) slotEl.classList.toggle('cl-empty', !classroomImages[slot]);
   });
 }
 
